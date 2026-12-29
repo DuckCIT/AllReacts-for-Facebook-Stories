@@ -3,7 +3,7 @@
 ## Prepare on a separate branch
 
 1. Update `manifest.json`, `data/version.json` and its changelog URL to the same version. Keep the existing feed path on `main` for older installations.
-2. Add `docs/vX.Y.Z.md` with release notes and upgrade steps. Record the changes in [CHANGELOG.md](../CHANGELOG.md).
+2. Write English release notes and upgrade steps in `docs/vX.Y.Z.md`. Put the Vietnamese translation in `docs/vX.Y.Z.vi.md`. Keep the two README files in sync. Record the changes in [CHANGELOG.md](../CHANGELOG.md).
 3. From the repository root run the checks below with Node 22, Python 3.12 and Playwright. Substitute the new version in the package command.
 
 ```sh

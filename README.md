@@ -1,47 +1,68 @@
-# AllReacts for Facebook Stories
+<p align="center">
+  <a href="https://github.com/DuckCIT/AllReacts-for-Facebook-Stories"><img src="icons/icon128.png" width="90" height="90" alt="AllReacts"></a>
+</p>
 
-<img src="icons/icon128.png" width="68" alt="AllReacts">
+<p align="center">
+  Reply to Facebook Stories with <strong>1,715 emoji</strong> and keep your favorite reactions close at hand.
+</p>
 
-Pick from **1,715 Facebook emoji** when replying to a Story. Search by name, browse categories or reuse a recent reaction. The emoji art ships in the extension.
+<p align="center">
+  <a href="#installation"><img src="screenshot/chrome.svg" width="104" alt="Install on Chrome"></a>
+  <a href="https://addons.mozilla.org/firefox/addon/allreacts-for-facebook-stories/"><img src="screenshot/firefox.svg" width="104" alt="Get the Firefox add-on"></a>
+  <a href="#installation"><img src="screenshot/edge.svg" width="104" alt="Install on Edge"></a>
+</p>
 
-[Download the latest release](https://github.com/DuckCIT/AllReacts-for-Facebook-Stories/releases/latest) · [Hướng dẫn tiếng Việt](#cập-nhật-trên-chrome-và-edge) · [Changes](CHANGELOG.md) · [Report a problem](https://github.com/DuckCIT/AllReacts-for-Facebook-Stories/issues)
+<h2 align="center">AllReacts for Facebook Stories</h2>
 
-<img src="screenshot/shot-1.png" width="340" alt="AllReacts emoji search and categories"> <img src="screenshot/shot-2.png" width="325" alt="AllReacts settings and updates">
+<p align="center"><strong>v2.1.0</strong> · Updated Stories toolbar, smoother emoji scrolling and release reminders</p>
+<p align="center">
+  <a href="docs/v2.1.0.md">Release notes</a> &nbsp;·&nbsp;
+  <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp;
+  <a href="README.vi.md">Tiếng Việt</a>
+</p>
 
-## Install or upgrade on Chrome and Edge
+## Installation
 
-Use a current Chromium browser (Chrome 120 or later). The [Firefox listing](https://addons.mozilla.org/firefox/addon/allreacts-for-facebook-stories/) is separate.
+**Chrome and Edge** · Use a current Chromium browser (Chrome 120 or later).
 
-1. Download the **AllReacts-vX.Y.Z.zip** asset from [Releases](https://github.com/DuckCIT/AllReacts-for-Facebook-Stories/releases/latest). Extract it to a permanent folder.
-2. **Upgrading an existing installation?** Back up the old folder and replace its contents with the extracted files. Keep the same folder path. The file `manifest.json` must be directly inside it. Leave the existing extension installed.
-3. Open `chrome://extensions/` or `edge://extensions/` and enable **Developer mode**. Choose **Reload** for an existing installation or **Load unpacked** for a new one.
-4. Refresh Facebook and check the version in the AllReacts popup. If the browser asks about new permissions, review them before enabling the extension.
+1. Download the **AllReacts-vX.Y.Z.zip** asset from [GitHub Releases](https://github.com/DuckCIT/AllReacts-for-Facebook-Stories/releases/latest). Extract the files to a permanent folder.
+2. Open `chrome://extensions/` or `edge://extensions/` and turn on **Developer mode**.
+3. Choose **Load unpacked**, select the folder containing `manifest.json`, then refresh Facebook.
 
-## Cập nhật trên Chrome và Edge
+**Already installed from GitHub?** Back up your folder and replace its contents in place. Keep the same path, click **Reload** on the extensions page and refresh Facebook. Check the version in the popup. Older builds may miss the first update reminder.
 
-1. Tải **AllReacts-vX.Y.Z.zip** trong mục **Assets** của [bản mới nhất](https://github.com/DuckCIT/AllReacts-for-Facebook-Stories/releases/latest). Giải nén trước khi cài.
-2. Nếu đang dùng bản cũ, sao lưu thư mục rồi thay các tệp bên trong đúng thư mục đã cài. Giữ nguyên đường dẫn và không gỡ tiện ích. Kiểm tra `manifest.json` nằm ngay trong thư mục đó.
-3. Mở `chrome://extensions/` hoặc `edge://extensions/`, bật **Chế độ dành cho nhà phát triển** và chọn **Tải lại**. Nếu cài lần đầu, chọn **Tải tiện ích đã giải nén**.
-4. Tải lại Facebook và mở popup để kiểm tra phiên bản. Nếu có yêu cầu cấp quyền mới, hãy đọc kỹ trước khi bật lại tiện ích.
+**Firefox** · Version 2.1.0 targets Firefox desktop 140 or later. Install from [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/allreacts-for-facebook-stories/). Firefox handles signed updates through Mozilla. Check **Updates** in the popup for the latest published version.
 
-Từ v2.1.0, nút **Updates** cho phép kiểm tra bản mới. Khi thấy **NEW**, mở popup để xem hướng dẫn. Bạn vẫn cần tự thay tệp và tải lại tiện ích.
+## 💬 React to a Story
 
-## Using AllReacts
+Hover over **+** beside the standard reactions, or click it to keep the picker open. Search by name, browse the categories or pick a recent emoji. Press **Esc** to close the picker.
 
-- Open a Story and hover over **+** or click it to pin the picker. Select an emoji to send it. Press **Esc** to dismiss the picker.
-- An animation starts on selection. The footer adds a temporary icon only after a successful response. If delivery is uncertain, check the Story before trying again.
-- **Hide seen status** is optional and off by default. Refresh Facebook after changing it. It attempts to cancel a known seen request. Facebook can change how views are recorded, and replying still identifies you.
+<p align="center">
+  <img src="screenshot/shot-1.png" width="360" alt="Emoji picker showing the Smileys and People category with search and category shortcuts">
+</p>
 
-## Updates and data
+The animation starts when you select an emoji. After Facebook confirms the reply, AllReacts adds it to the current Story’s sent reactions. If confirmation fails, check the Story before trying again.
 
-The extension checks the version file on GitHub at startup, installation and roughly every six hours while the browser runs. The popup can refresh a stale check or check on demand. A toolbar badge and a popup link remain available if desktop notifications are disabled. Unpacked installations require manual updates.
+## ⚙️ Settings and updates
 
-The browser stores your preference in extension sync storage and up to 30 recent emoji locally. On upgrade, the picker imports recent emoji values from the previous Facebook origin storage. Story replies use your existing Facebook session. Update checks fetch a public version file without sending Facebook session data. No remote scripts are loaded for updates.
+Open AllReacts from your browser toolbar. **Hide seen status** is off by default. Refresh Facebook after changing it. This setting attempts to cancel a known view request. Facebook may change how views are recorded, and replies still identify you.
+
+<p align="center">
+  <img src="screenshot/shot-2.png" width="344" alt="AllReacts popup with the default seen-status setting and Updates button">
+</p>
+
+AllReacts checks for releases at startup, on installation and roughly every six hours while the browser runs. Look for **NEW** or open **Updates** to check manually. GitHub ZIP installations still require you to replace the files.
+
+## Privacy and storage
+
+Recent reactions stay in extension storage on this device. On upgrade, AllReacts imports up to 30 emoji values from the previous local history. The browser can sync the seen-status preference.
+
+Selecting an emoji sends a reply to Facebook using your active session, account and Story identifiers. Update checks request public version information from GitHub on Chromium or Mozilla on Firefox. They do not include your Facebook session.
 
 ## Project
 
-Maintained by [Nguyễn Trọng Đức](https://github.com/DuckCIT) · [Contact](https://duckcit.netlify.app) · [Support](https://buymeacoffee.com/duckcitvn)
+[Report a problem](https://github.com/DuckCIT/AllReacts-for-Facebook-Stories/issues) with your browser version, extension version and a redacted screenshot. Keep session data and private messages out of reports.
 
-[Release guide](docs/RELEASING.md) · [MIT license](LICENSE) · [Third-party artwork and icons](THIRD_PARTY_NOTICES.md)
+[Release guide](docs/RELEASING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-AllReacts is an independent project. Facebook can change its interface or reply API at any time. When reporting a bug, include the browser and extension versions and a redacted screenshot. Keep cookies, tokens and private messages out of reports.
+<p align="center">Made with ❤️ by <a href="https://github.com/DuckCIT">Nguyễn Trọng Đức</a> &nbsp;·&nbsp; <a href="https://duckcit.netlify.app">Contact</a> &nbsp;·&nbsp; <a href="https://buymeacoffee.com/duckcitvn">Support this project</a></p>

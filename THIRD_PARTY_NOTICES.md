@@ -70,7 +70,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## Font Awesome Free brand icons (GitHub and Facebook)
+## Font Awesome Free brand icons (GitHub, Facebook, Chrome, Firefox and Edge)
 
 Fonticons, Inc. (https://fontawesome.com)
 

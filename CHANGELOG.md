@@ -8,7 +8,8 @@
 - Bundle 1,715 emoji and render a sliding window of rows. Import recent emoji values into extension storage.
 - Animate selection and append confirmed replies to the current Story. Restore Facebook’s own row when it refreshes.
 - Refresh the popup, add keyboard controls and respect reduced motion.
-- Centralize GitHub checks in the service worker. Compare numeric versions, schedule checks, cache results and notify once per release. Show a persistent badge, an upgrade link and a manual check.
+- Check GitHub releases on Chromium and Firefox Add-ons on Firefox. Compare numeric versions, schedule checks, cache results and notify once per release. Show a persistent badge, an upgrade link and a manual check.
+- Target Firefox desktop 140+ for built-in data consent. Keep the existing Mozilla add-on ID.
 - Remove the tabs and scripting permissions. Use alarms for periodic checks. Limit the optional seen hook to matching same-origin GraphQL requests.
 - Add a tested ZIP build, SHA-256 checksum, release checklist and draft workflow.
 

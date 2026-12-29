@@ -61,7 +61,11 @@ async function main() {
         };
         await btn.click();
         await page.locator('.emoji[data-value="😀"]').waitFor();
-        await preview('.menu-container', 'shot-1.png');
+        if (process.env.PREVIEWS) {
+            await page.locator('[data-category="people"]').click();
+            await page.waitForTimeout(450);
+            await preview('.menu-container', 'shot-1.png');
+        }
         await page.keyboard.press('Escape');
         await row(['😏', '😏', '😛', '😛', '😙']);
         await send();
@@ -86,10 +90,10 @@ async function main() {
         await page.evaluate(() => history.pushState({}, '', '/'));
         await btn.waitFor({ state: 'detached' });
         await page.goto('chrome-extension://' + id + '/popup/popup.html');
+        await preview('body', 'shot-2.png');
         await page.locator('input').click();
         await page.reload();
         await page.locator('input:checked').waitFor();
-        await preview('body', 'shot-2.png');
         await page.locator('#update-button').click();
         await page.locator('#status').waitFor();
         assert(await page.evaluate(() => document.body.scrollWidth <= 344));
