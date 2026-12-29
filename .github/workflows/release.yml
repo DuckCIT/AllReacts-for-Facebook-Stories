@@ -1,0 +1,26 @@
+name: Prepare draft release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check update handling and build package
+        run: |
+          node --test tests/updates.cjs
+          python3 tools/package.py "$GITHUB_REF_NAME"
+      - name: Create unpublished GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 \
+            --draft --verify-tag --title "AllReacts $GITHUB_REF_NAME" \
+            --notes-file "docs/$GITHUB_REF_NAME.md"

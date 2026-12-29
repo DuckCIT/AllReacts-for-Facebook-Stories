@@ -1,46 +1,37 @@
-(function () {
+(() => {
     'use strict';
 
-    // Can thiệp vào các yêu cầu fetch API để chặn các yêu cầu cụ thể
-    const originalFetch = window.fetch;
-    window.fetch = function (resource, config) {
-        const requestURL = (resource instanceof Request) ? resource.url : resource;
-
-        // Nếu body của yêu cầu chứa 'storiesUpdateSeenStateMutation', thì chặn yêu cầu đó
-        if (config && config.body && typeof config.body === 'string' && config.body.includes('storiesUpdateSeenStateMutation')) {
-            console.log('Blocked'); // Ghi lại thông báo yêu cầu đã bị chặn
-            return new Promise(() => { }); // Chặn yêu cầu bằng cách không bao giờ giải quyết promise
+    function isGraphQL(url) {
+        try {
+            const target = new URL(url, location.href);
+            return target.origin === location.origin && target.pathname.includes('/graphql');
+        } catch {
+            return false;
         }
+    }
 
-        // Nếu yêu cầu không bị chặn, tiếp tục với yêu cầu fetch gốc
+    function isSeenMutation(body) {
+        if (body instanceof URLSearchParams) body = body.toString();
+        return typeof body === 'string' && body.includes('storiesUpdateSeenStateMutation');
+    }
+
+    const originalFetch = window.fetch;
+    window.fetch = function (resource, options) {
+        if (isSeenMutation(options?.body) && isGraphQL(resource instanceof Request ? resource.url : resource)) {
+            return Promise.reject(new DOMException('Story seen request cancelled', 'AbortError'));
+        }
         return originalFetch.apply(this, arguments);
     };
 
-    // Can thiệp vào XMLHttpRequest để lưu lại thông tin yêu cầu
-    const originalOpen = XMLHttpRequest.prototype.open;
+    const graphql = new WeakSet();
+    const { open, send } = XMLHttpRequest.prototype;
     XMLHttpRequest.prototype.open = function (method, url) {
-        this._method = method; // Lưu trữ phương thức HTTP của yêu cầu
-        this._url = url; // Lưu trữ URL của yêu cầu
-        originalOpen.apply(this, arguments); // Tiếp tục với phương thức open gốc
+        if (isGraphQL(url)) graphql.add(this);
+        else graphql.delete(this);
+        return open.apply(this, arguments);
     };
-
-    const originalSend = XMLHttpRequest.prototype.send;
-
-    // Sử dụng defineProperty để ghi đè phương thức send của XMLHttpRequest một cách an toàn
-    Object.defineProperty(XMLHttpRequest.prototype, 'send', {
-        configurable: true, // Cho phép cấu hình lại phương thức send
-        enumerable: true, // Cho phép phương thức send có thể liệt kê
-        writable: true, // Cho phép sửa đổi phương thức send
-        value: function (body) {
-            // Nếu URL yêu cầu chứa 'graphql' và body của yêu cầu có chứa 'storiesUpdateSeenStateMutation', chặn yêu cầu đó
-            if (this._url.includes('graphql') && typeof body === 'string' && body.includes('storiesUpdateSeenStateMutation')) {
-                console.log('Blocked'); // Ghi lại thông báo yêu cầu đã bị chặn
-                this.abort(); // Hủy yêu cầu để chặn nó
-            } else {
-                // Nếu yêu cầu không bị chặn, tiếp tục với phương thức send gốc
-                originalSend.apply(this, arguments);
-            }
-        }
-    });
-
+    XMLHttpRequest.prototype.send = function (body) {
+        if (graphql.has(this) && isSeenMutation(body)) return this.abort();
+        return send.apply(this, arguments);
+    };
 })();
