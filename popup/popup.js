@@ -1,70 +1,58 @@
-// Lấy phần tử toggle từ DOM
 const toggle = document.getElementById('toggle-switch');
-const extension = typeof browser !== 'undefined' ? browser : chrome;
+const version = chrome.runtime.getManifest().version;
+document.getElementById('version').textContent = 'v' + version;
+document.querySelector('.close-btn').onclick = () => window.close();
 
-// Khi trạng thái của toggle thay đổi (chuyển qua lại giữa ON/OFF)
-toggle.addEventListener('change', function () {
-    const isChecked = toggle.checked; // Kiểm tra xem toggle có được bật hay không
-    // Lưu trạng thái của toggle vào chrome.storage để lưu trữ dữ liệu
-    extension.storage.sync.set({ toggleState: isChecked }, function () {
-        console.log('Toggle state saved:', isChecked); // Ghi log khi trạng thái đã được lưu
-    });
+chrome.storage.sync.get('toggleState', data => {
+    toggle.checked = data.toggleState === true;
+    toggle.disabled = false;
 });
-
-// Tìm phần tử mũi tên (nút đóng popup)
-const closeButton = document.querySelector('.close-btn');
-
-// Lắng nghe sự kiện click vào mũi tên để đóng popup
-closeButton.addEventListener('click', function () {
-    window.close(); // Đóng popup khi nhấn vào mũi tên
-});
-
-
-
-// Khi popup được mở, đọc trạng thái toggle từ chrome.storage
-extension.storage.sync.get('toggleState', function (data) {
-    // Nếu không có trạng thái lưu trước đó (lần đầu mở popup), mặc định là false
-    toggle.checked = data.toggleState !== undefined ? data.toggleState : false;
-});
-
-document.querySelectorAll('.footer button').forEach(button => {
-    const icon = button.querySelector('i');
-    if (!icon) return;
-    let url = null;
-    if (icon.classList.contains('fa-github')) url = 'https://github.com/DuckCIT';
-    if (icon.classList.contains('fa-code')) url = 'https://github.com/DuckCIT/AllReacts-for-Facebook-Stories';
-    if (icon.classList.contains('fa-facebook')) url = 'https://facebook.com/tducxD';
-    if (url) {
-        button.addEventListener('click', () => extension.tabs.create({ url }));
+toggle.onchange = async () => {
+    toggle.disabled = true;
+    try {
+        await chrome.storage.sync.set({ toggleState: toggle.checked });
+    } catch {
+        toggle.checked = !toggle.checked;
+        document.querySelector('label small').textContent = 'Could not save. Try again.';
+    } finally {
+        toggle.disabled = false;
     }
-});
+};
 
-// --- Footer Update Button Version Check ---
-const updateButton = document.getElementById('update-button');
-const currentVersion = extension.runtime.getManifest().version;
-const versionURL = 'https://raw.githubusercontent.com/DuckCIT/AllReacts-for-Facebook-Stories/main/data/version.json';
+const updates = document.getElementById('update-button');
+const panel = document.getElementById('release');
+const statusText = document.getElementById('status');
+const download = document.getElementById('download');
+const retry = document.getElementById('retry');
 
-if (updateButton) {
-    fetch(versionURL)
-        .then(response => response.json())
-        .then(data => {
-            const latestVersion = data.version;
-            const changelogURL = data.changelog;
-
-            if (currentVersion !== latestVersion) {
-                updateButton.title = `New version ${latestVersion} available! Click to see details.`;
-                updateButton.style.color = 'var(--primary-color)';
-                updateButton.style.animation = 'pulse 1.2s infinite';
-
-                updateButton.addEventListener('click', () => {
-                    extension.tabs.create({ url: changelogURL });
-                });
-            } else {
-                updateButton.title = `You're up to date! (v${currentVersion})`;
-            }
-        })
-        .catch(error => {
-            console.error('Failed to fetch version info:', error);
-            updateButton.title = `Update check failed`;
-        });
+function expand(visible) {
+    panel.hidden = !visible;
+    updates.setAttribute('aria-expanded', String(visible));
 }
+
+async function check(force = false) {
+    retry.disabled = true;
+    statusText.textContent = 'Checking for updates…';
+    let result;
+    try {
+        result = await chrome.runtime.sendMessage({ action: 'checkUpdate', force });
+    } catch {
+        result = { offline: true };
+    }
+    const { latest, available, offline, url } = result;
+    updates.classList.toggle('available', !!available);
+    download.hidden = !available;
+    if (available) {
+        download.href = url;
+        statusText.textContent = 'AllReacts v' + latest + ' available' + (offline ? ' (cached)' : '');
+        expand(true);
+    } else {
+        statusText.textContent = offline ? 'Update check failed. Try again.' : 'Up to date · v' + version;
+    }
+    updates.title = statusText.textContent;
+    retry.disabled = false;
+}
+
+updates.onclick = () => expand(panel.hidden);
+retry.onclick = () => check(true);
+check();

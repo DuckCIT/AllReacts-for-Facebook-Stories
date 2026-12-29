@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "AllReacts for Facebook Stories",
-  "description": "Enhance your Facebook Stories experience with a variety of emoji reactions and hide your 'seen' status!",
-  "version": "2.0.1",
+  "description": "Search 1,715 Facebook emoji, react to Stories and optionally hide your seen status.",
+  "version": "2.1.0",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -20,7 +20,9 @@
         "popup/styles.css"
       ],
       "js": [
-        "scripts/inject.js"
+        "scripts/inject.js",
+        "scripts/facebook.js",
+        "scripts/story.js"
       ],
       "run_at": "document_start"
     }
@@ -29,8 +31,8 @@
     {
       "resources": [
         "data/emojis.json",
-        "data/facebook.json",
-        "scripts/story.js",
+        "data/positions.json",
+        "data/facebook-32.png",
         "scripts/unseen.js"
       ],
       "matches": [
@@ -39,15 +41,12 @@
     }
   ],
   "permissions": [
-    "tabs",
-    "scripting",
     "storage",
-    "notifications"
-  ],
-  "host_permissions": [
-    "*://*.facebook.com/*"
+    "notifications",
+    "alarms"
   ],
   "action": {
     "default_popup": "popup/popup.html"
-  }
+  },
+  "minimum_chrome_version": "120"
 }

@@ -1,912 +1,738 @@
-var EMOJI_LIST = null; // Giữ emoji trong bộ nhớ
-var FB_CLASSES = null; // Giữ các class name của Facebook trong bộ nhớ
-var toasts = []; // Mảng lưu trữ tất cả các toast đang hiển thị
-var storyState = false; // Biến trạng thái story (đang dừng hay không)
+(() => {
+const { getStoryId } = AllReactsAPI;
+let recentValues = [];
+let lastReactStoryAt = 0;
+let recentChanged = false;
+let picker;
+let anchor;
+let slot;
+let rail;
+let trackingUntil = 0;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let frame;
+let activePath;
+const observedToolbars = new Set();
+const toolbarResize = new ResizeObserver(scheduleSync);
 
-// Tải các class name của Facebook
-async function loadFacebookClasses() {
-    if (FB_CLASSES) {
-        return FB_CLASSES; // Trả về class đã được lưu
-    }
-    try {
-        // Thử tải từ GitHub
-        const githubUrl = 'https://raw.githubusercontent.com/DuckCIT/AllReacts-for-Facebook-Stories/main/data/facebook.json';
-        let response = await fetch(githubUrl);
-        if (!response.ok) throw new Error(`Failed to fetch classes from GitHub: ${response.status}`);
-        FB_CLASSES = await response.json();
-        return FB_CLASSES;
-    } catch (e) {
-        // Fallback về file cục bộ
-        try {
-            const localUrl = extension.runtime.getURL('data/facebook.json');
-            const response = await fetch(localUrl);
-            if (!response.ok) throw new Error(`Failed to fetch local classes: ${response.status}`);
-            FB_CLASSES = await response.json();
-            showToast("Loading class from GitHub failed, using local file.");
-            return FB_CLASSES;
-        } catch (localError) {
-            console.error('Error loading local facebook.json:', localError);
-            showToast("Unable to load Facebook classes.");
-            return null;
+function findReactions() {
+    const toolbars = document.querySelectorAll('[role="dialog"][aria-label] [role="toolbar"]');
+    for (const toolbar of toolbars) {
+        if (!observedToolbars.has(toolbar)) {
+            toolbarResize.observe(toolbar);
+            observedToolbars.add(toolbar);
         }
+        if (toolbar.closest('[aria-hidden="true"]')) continue;
+        const buttons = toolbar.querySelectorAll('[role="button"][aria-label]');
+        if (buttons.length < 5 || !toolbar.querySelector('canvas, img')) continue;
+        const button = buttons[buttons.length - 1];
+        // The outer hit target includes padding and a tooltip. Follow the icon box.
+        const last = button.firstElementChild?.querySelector('canvas, img') ? button.firstElementChild : button;
+        const rect = last.getBoundingClientRect();
+        if (rect.width && rect.height && rect.top < innerHeight && rect.bottom > 0 &&
+            rect.right > 0 && rect.left < innerWidth) return last;
     }
+    // Older viewer without toolbar roles.
+    const row = document.querySelector('.x11lhmoz.xsdox4t.xtuxyv6 .x78zum5.xl56j7k');
+    const rect = row?.getBoundingClientRect();
+    return rect?.width && rect.height ? row : null;
 }
 
-// Tải danh sách emoji
-async function loadEmojis() {
-    if (EMOJI_LIST) {
-        loadModal(EMOJI_LIST); // Nếu đã tải trước đó, không cần fetch lại
+function syncPicker() {
+    frame = null;
+    for (const toolbar of observedToolbars) {
+        if (!toolbar.isConnected || !location.pathname.startsWith('/stories/')) {
+            toolbarResize.unobserve(toolbar);
+            observedToolbars.delete(toolbar);
+        }
+    }
+    const previous = anchor;
+    anchor = location.pathname.startsWith('/stories/') && findReactions();
+    if (activePath !== location.pathname || !anchor) {
+        if (activePath !== location.pathname) resetFeedback();
+        picker?.close();
+        picker?.root.remove();
+        activePath = location.pathname;
+    }
+    if (previous !== anchor) {
+        slot?.removeAttribute('data-allreacts-slot');
+        rail?.style.removeProperty('--ar-fit');
+        rail?.removeAttribute('data-allreacts-fit');
+        rail = null;
+        slot = null;
+        if (anchor) {
+            rail = anchor.closest('[role="toolbar"]') || anchor;
+            const dialog = anchor.closest('[role="dialog"]');
+            slot = dialog?.parentElement || anchor;
+            for (let parent = slot, i = 0; parent && i < 5 && parent !== document.body; i++, parent = parent.parentElement) {
+                if (parent.parentElement?.querySelector('[role="textbox"]') && !parent.querySelector('[role="textbox"]') &&
+                    getComputedStyle(parent.parentElement).display.includes('flex')) {
+                    slot = parent;
+                    break;
+                }
+            }
+            if (slot === document.body) slot = null;
+            // Identify the viewer center without changing Facebook’s flex layout.
+            if (slot?.parentElement?.querySelector('[role="textbox"]') &&
+                getComputedStyle(slot.parentElement).display.includes('flex')) {
+                slot.setAttribute('data-allreacts-slot', '');
+            }
+            trackingUntil = performance.now() + 650;
+        }
+    }
+    if (!anchor) {
+        strip?.remove();
+        restoreNativeIcons();
+        feedbackObserver.disconnect();
         return;
     }
+    picker ??= loadModal();
+    const { root } = picker;
+    if (!root.isConnected) document.body.append(root);
+    placePicker();
+    syncFeedback();
+}
+
+let placementFrame;
+function placePicker() {
+    cancelAnimationFrame(placementFrame);
+    if (!anchor?.isConnected) return;
+    const { root } = picker;
+    const rect = anchor.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const size = Math.min(39, Math.max(30, anchor.offsetHeight));
+    const gap = 7;
+    let right = rect.right;
+    // A flex item with extra padding can wrap the entire reply field. Only
+    // scale the reaction rail visually when the button would leave the viewport.
+    const railLeft = rail.getBoundingClientRect().left;
+    const scale = Number(rail.style.getPropertyValue('--ar-fit')) || 1;
+    const width = (rect.right - railLeft) / scale;
+    const available = innerWidth - railLeft - gap - size - 6;
+    const fit = width > 0 ? Math.max(.5, Math.min(1, available / width)) : 1;
+    if (Math.abs(fit - scale) > .001) {
+        rail.style.setProperty('--ar-fit', String(fit));
+        rail.toggleAttribute('data-allreacts-fit', fit < 1);
+        right = railLeft + width * fit;
+    }
+    const left = Math.min(right + gap, innerWidth - size - 4);
+    const y = rect.top + (rect.height - size) / 2;
+    const menuLeft = Math.max(8, Math.min(left + size - 360, innerWidth - 368));
+    root.style.left = left + 'px';
+    root.style.top = y + 'px';
+    root.style.setProperty('--ar-size', size + 'px');
+    root.style.setProperty('--menu-height', Math.max(0, y - 18) + 'px');
+    root.style.setProperty('--menu-right', (left + size - menuLeft - Math.min(360, innerWidth - 16)) + 'px');
+    if (performance.now() < trackingUntil) placementFrame = requestAnimationFrame(placePicker);
+}
+
+function trackMotion(event) {
+    if (!anchor || !event.target.contains(anchor)) return;
+    trackingUntil = performance.now() + 600;
+    placePicker();
+}
+document.addEventListener('transitionrun', trackMotion, true);
+document.addEventListener('animationstart', trackMotion, true);
+document.addEventListener('transitionend', trackMotion, true);
+document.addEventListener('animationend', trackMotion, true);
+
+function scheduleSync() {
+    if (!frame && (observedToolbars.size || picker?.root.isConnected || location.pathname.startsWith('/stories/'))) {
+        frame = requestAnimationFrame(syncPicker);
+    }
+}
+
+// Scroll updates inside the picker and unrelated feed renders need no repositioning.
+const observer = new MutationObserver(records => {
+    if (anchor?.isConnected && picker?.root.isConnected &&
+        records.every(record => !record.target.contains(anchor))) return;
+    scheduleSync();
+});
+function watchViewer() {
+    observer.disconnect();
+    if (location.pathname.startsWith('/stories/')) {
+        observer.observe(document, {
+            childList: true, subtree: true, attributes: true, attributeFilter: ['aria-hidden']
+        });
+    }
+    scheduleSync();
+}
+window.addEventListener('resize', scheduleSync);
+window.addEventListener('popstate', watchViewer);
+if (window.navigation) {
+    window.navigation.addEventListener('currententrychange', watchViewer);
+} else {
+    // Older browsers may only signal pushState through changes to the page.
+    let lastPath = location.pathname;
+    new MutationObserver(() => {
+        if (lastPath === location.pathname) return;
+        lastPath = location.pathname;
+        watchViewer();
+    }).observe(document, { childList: true, subtree: true });
+}
+watchViewer();
+
+function watchUpdates(button) {
+    function render(release) {
+        button.querySelector('.update-badge')?.remove();
+        if (!release?.available || release.latest === extension.runtime.getManifest().version) return;
+        const badge = document.createElement('span');
+        badge.className = 'update-badge';
+        badge.title = 'AllReacts v' + release.latest + ' available in the extension popup';
+        button.append(badge);
+    }
+    extension.storage.local.get('release').then(({ release }) => render(release));
+    extension.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local') return;
+        if (changes.release) render(changes.release.newValue);
+        if (changes.recentValues) {
+            recentValues = changes.recentValues.newValue || [];
+            recentChanged = true;
+        }
+    });
+}
+
+async function loadHistory() {
+    const saved = await extension.storage.local.get('recentValues');
+    if (Array.isArray(saved.recentValues)) return saved.recentValues;
+    // Import only emoji values from the previous version, never URLs or names.
+    let values = [];
     try {
-        // Thử tải từ GitHub
-        const githubUrl = 'https://raw.githubusercontent.com/DuckCIT/AllReacts-for-Facebook-Stories/main/data/emojis.json';
-        let response = await fetch(githubUrl);
-        if (!response.ok) throw new Error(`Failed to fetch emoji from GitHub: ${response.status}`);
-        EMOJI_LIST = await response.json();
-        await loadFacebookClasses(); // Đảm bảo class được tải
-        loadModal(EMOJI_LIST);
-    } catch (e) {
-        // Fallback về file cục bộ
-        try {
-            const localUrl = extension.runtime.getURL('data/emojis.json');
-            const response = await fetch(localUrl);
-            if (!response.ok) throw new Error(`Failed to fetch local emoji: ${response.status}`);
-            EMOJI_LIST = await response.json();
-            showToast("Loading from GitHub failed, using local file.");
-            await loadFacebookClasses();
-            loadModal(EMOJI_LIST);
-        } catch (localError) {
-            console.error('Error loading local emojis.json:', localError);
-            showToast("Unable to load emoji.");
+        const legacy = JSON.parse(localStorage.getItem('emojiHistory'));
+        if (Array.isArray(legacy)) values = legacy.slice(0, 30).map(item => item?.value)
+            .filter(value => typeof value === 'string' && value.length < 64);
+    } catch { /* Malformed or unavailable legacy storage. */ }
+    await extension.storage.local.set({ recentValues: values });
+    return values;
+}
+
+function loadModal() {
+    let data, positions, categories, allEmojis, pending, byValue;
+    const recent = () => recentValues.map(value => byValue.get(value)).filter(Boolean);
+    async function loadData() {
+        const json = async file => {
+            const response = await fetch(extension.runtime.getURL('data/' + file));
+            if (!response.ok) throw new Error('Cannot load ' + file);
+            return response.json();
+        };
+        [data, positions, recentValues] = await Promise.all([
+            json('emojis.json'), json('positions.json'), loadHistory().catch(() => [])
+        ]);
+        categories = Object.fromEntries(data.categories.map(group => [group.id, group.emojis]));
+        allEmojis = data.categories.flatMap(group => group.emojis);
+        byValue = new Map(allEmojis.map(item => [item.value, item]));
+        categories.Recent = recent();
+        renderAllEmojis();
+    }
+
+    // Tạo nút react
+    const btnReact = document.createElement('button');
+    btnReact.className = 'btn-react';
+    btnReact.type = 'button';
+    btnReact.title = 'AllReacts';
+    btnReact.setAttribute('aria-label', 'More reactions');
+    btnReact.setAttribute('aria-expanded', 'false');
+    const sheet = new Image();
+    const preload = () => {
+        if (!root.isConnected || pending) return;
+        // Decode once while idle, without blocking the native Story controls.
+        sheet.src = extension.runtime.getURL('data/facebook-32.png');
+        sheet.decode().catch(() => console.warn('AllReacts emoji sheet unavailable'));
+        pending = loadData().catch(error => {
+            pending = null;
+            console.error('AllReacts', error);
+            surface.textContent = 'Cannot load emojis. Reopen to retry.';
+        });
+    };
+    if (window.requestIdleCallback) requestIdleCallback(preload, { timeout: 800 });
+    else setTimeout(preload, 100);
+    watchUpdates(btnReact);
+
+    const root = document.createElement('div');
+    root.id = 'allreacts-picker';
+    root.className = 'more-reactions';
+    const emojiGroup = document.createElement('div');
+    emojiGroup.className = 'emoji-group';
+    const menuContainer = document.createElement('div');
+    menuContainer.className = 'menu-container';
+    root.append(btnReact, menuContainer);
+    root.style.setProperty('--facebook-sheet', 'url("' + extension.runtime.getURL('data/facebook-32.png') + '")');
+
+    let timeout, pinned = false, pausedPath, playbackButton;
+    function open() {
+        clearTimeout(timeout);
+        if (!menuContainer.hidden) return;
+        preload();
+        if (data && recentChanged) {
+            categories.Recent = recent();
+            if (!searchBox.value) renderAllEmojis();
+            recentChanged = false;
+        }
+        menuContainer.hidden = false;
+        paintRows();
+        btnReact.setAttribute('aria-expanded', 'true');
+        const pause = document.querySelector('[role="button"][aria-label="Pause"], [role="button"][aria-label="Tạm dừng"]');
+        if (pause?.getClientRects().length) {
+            pausedPath = location.pathname;
+            playbackButton = pause;
+            pause.click();
         }
     }
-}
-
-(async () => {
-    if (document.getElementsByClassName('btn-react').length > 0) return;
-    loadEmojis(); // Chỉ tải lại emoji khi cần
-})();
-
-function getEmojiName(emoji) {
-    // Nếu có trường name, sử dụng trực tiếp
-    if (emoji.name) {
-        return emoji.name;
-    }
-    // Fallback: Tách tên từ URL
-    const parts = emoji.url.split('/');
-    const fileName = parts[parts.length - 1];
-    const emojiName = fileName.split('_')[0].replace(/-/g, ' ');
-    return emojiName;
-}
-
-// Check for updates and add badge to button if available
-function checkUpdate(btnReact) {
-    const versionURL = 'https://raw.githubusercontent.com/DuckCIT/AllReacts-for-Facebook-Stories/main/data/version.json';
-    const currentVersion = extension.runtime.getManifest().version;
-    
-    fetch(versionURL)
-        .then(response => response.json())
-        .then(data => {
-            if (data.version > currentVersion) {
-                // Add update badge to button
-                const badge = document.createElement('div');
-                badge.setAttribute('class', 'update-badge');
-                badge.title = `Update available: v${data.version}`;
-                btnReact.appendChild(badge);
-                btnReact.style.position = 'relative';
-            }
-        })
-        .catch(error => {
-            console.log('Update check failed:', error);
-        });
-}
-
-function loadModal(EMOJI_DATA) {
-    if (!FB_CLASSES) return; // Đảm bảo class đã được tải
-    // Lấy fb_dtsg và user_id
-    const fb_dtsg = getFbdtsg();
-    const user_id = getUserId();
-    
-    // Xử lý cấu trúc mới của emoji data
-    const categories = getCategoriesFromData(EMOJI_DATA);
-    const allEmojis = getAllEmojisFromData(EMOJI_DATA);
-    
-    // Tạo nút react
-    const btnReact = document.createElement('div');
-    btnReact.setAttribute('class', 'btn-react');
-    btnReact.innerHTML = `
-    <svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <line x1="12" y1="4" x2="12" y2="20" stroke="white" stroke-width="3" stroke-linecap="round"></line>
-        <line x1="4" y1="12" x2="20" y2="12" stroke="white" stroke-width="3" stroke-linecap="round"></line>
-    </svg>
-    `;
-    
-    // Check for updates and show badge if available
-    checkUpdate(btnReact);
-    
-    // Tạo nhóm emoji
-    const emojiGroup = document.createElement('ul');
-    emojiGroup.setAttribute('class', 'emoji-group');
-    // Tạo container menu
-    const menuContainer = document.createElement('div');
-    menuContainer.setAttribute('class', 'menu-container');
-    // Biến timeout để xử lý sự kiện mouseover/mouseout
-    let timeout;
-    // Xử lý khi chuột di vào nút react
-    btnReact.addEventListener('mouseover', () => {
-        btnReact.style.scale = '1.2';
-        btnReact.style.border = '1.5px solid white';
-        menuContainer.classList.add('show');
-        rotateIcon(45);
+    function close() {
         clearTimeout(timeout);
-    });
-    // Xử lý khi chuột rời khỏi nút react
-    btnReact.addEventListener('mouseout', () => {
-        timeout = setTimeout(() => {
-            if (!menuContainer.matches(':hover')) {
-                menuContainer.classList.remove('show');
+        pinned = false;
+        if (menuContainer.hidden) return;
+        menuContainer.hidden = true;
+        btnReact.setAttribute('aria-expanded', 'false');
+        if (pausedPath === location.pathname && root.isConnected) {
+            if (playbackButton.isConnected && ['Play', 'Phát'].includes(playbackButton.ariaLabel)) {
+                playbackButton.click();
             }
-            rotateIcon(0);
-            btnReact.style.border = '1.5px solid #474747';
-        }, 500);
-        btnReact.style.scale = '1';
-    });
-    // Xử lý khi chuột di vào menu
-    menuContainer.addEventListener('mouseover', () => {
-        clearTimeout(timeout);
-    });
-    // Xử lý khi chuột rời khỏi menu
-    menuContainer.addEventListener('mouseout', () => {
-        timeout = setTimeout(() => {
-            menuContainer.classList.remove('show');
-            btnReact.style.border = '1.5px solid #474747';
-            rotateIcon(0);
-        }, 500);
-        btnReact.style.scale = '1';
-    });
-    // Hàm quay biểu tượng khi hover
-    function rotateIcon(degrees) {
-        const icon = btnReact.querySelector('.icon');
-        icon.style.transition = 'transform 0.5s';
-        icon.style.transform = `rotate(${degrees}deg)`;
+        }
+        pausedPath = playbackButton = null;
     }
-    
+    menuContainer.hidden = true;
+    root.addEventListener('mouseenter', open);
+    root.addEventListener('mouseleave', () => {
+        if (!pinned && !menuContainer.contains(document.activeElement)) timeout = setTimeout(close, 350);
+    });
+    btnReact.onclick = () => {
+        if (pinned) return close();
+        open();
+        pinned = true;
+        searchBox.focus();
+    };
+    document.addEventListener('pointerdown', e => {
+        if (!menuContainer.hidden && !root.contains(e.target)) close();
+    }, true);
+    root.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+            close();
+            btnReact.focus();
+        }
+    });
+
     // Mapping category IDs and labels
     const categoryNames = ['Recent', 'people', 'nature', 'foods', 'activity', 'places', 'objects', 'symbols', 'flags'];
     const categoryLabels = ['Recent', 'Smileys & People', 'Animals & Nature', 'Food & Drink', 'Activity', 'Travel & Places', 'Objects', 'Symbols', 'Flags'];
-    
+
     // SVG icons cho từng category
-    const categoryIconsSVG = {
-        'Recent': '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7V7z"/></svg>',
-        'people': '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="15.5" cy="9.5" r="1.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8 0-.29.02-.58.05-.86 2.36-1.05 4.23-2.98 5.21-5.37C11.07 8.33 14.05 10 17.42 10c.78 0 1.53-.09 2.25-.26.21.71.33 1.47.33 2.26 0 4.41-3.59 8-8 8z"/></svg>',
-        'nature': '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="4.5" cy="9.5" r="2.5"/><circle cx="9" cy="5.5" r="2.5"/><circle cx="15" cy="5.5" r="2.5"/><circle cx="19.5" cy="9.5" r="2.5"/><path d="M17.34 14.86c-.87-1.02-1.6-1.89-2.48-2.91-.46-.54-1.05-1.08-1.75-1.32-.11-.04-.22-.07-.33-.09-.25-.04-.52-.04-.78-.04s-.53 0-.79.05c-.11.02-.22.05-.33.09-.7.24-1.28.78-1.75 1.32-.87 1.02-1.6 1.89-2.48 2.91-1.31 1.31-2.92 2.76-2.62 4.79.29 1.02 1.02 2.03 2.33 2.32.73.15 3.06-.44 5.54-.44h.18c2.48 0 4.81.58 5.54.44 1.31-.29 2.04-1.31 2.33-2.32.31-2.04-1.3-3.49-2.61-4.8z"/></svg>',
-        'foods': '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M8.1 13.34l2.83-2.83L3.91 3.5c-1.56 1.56-1.56 4.09 0 5.66l4.19 4.18zm6.78-1.81c1.53.71 3.68.21 5.27-1.38 1.91-1.91 2.28-4.65.81-6.12-1.46-1.46-4.20-1.10-6.12.81-1.59 1.59-2.09 3.74-1.38 5.27L3.7 19.87l1.41 1.41L12 14.41l6.88 6.88 1.41-1.41L13.41 13l1.47-1.47z"/></svg>',
-        'activity': '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8 0-1.85.63-3.55 1.69-4.9l5.31 5.31c.31.31.85.09.85-.36V6c0-.28.22-.5.5-.5s.5.22.5.5v8c0 .28.22.5.5.5s.5-.22.5-.5v-4c0-.28.22-.5.5-.5s.5.22.5.5v4c0 .28.22.5.5.5s.5-.22.5-.5v-2c0-.28.22-.5.5-.5s.5.22.5.5v6.48c0 .31.13.61.36.83l1.31 1.31C16.55 19.37 14.85 20 13 20h-1z"/></svg>',
-        'places': '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M20.56 3.91c.59.59.59 1.54 0 2.12l-3.89 3.89 2.12 9.19-1.41 1.42-3.88-7.43L9.6 17l.36 2.47-1.07 1.06-1.76-3.18-3.19-1.77L5 14.5l2.5.37 3.88-3.89-7.42-3.88 1.41-1.41 9.19 2.12 3.89-3.89c.56-.58 1.56-.58 2.11 0z"/></svg>',
-        'objects': '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>',
-        'symbols': '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>',
-        'flags': '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6z"/></svg>'
-    };
-    
+    const categoryIcons = [
+        [["path",{"d":"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"}],["path",{"d":"M3 3v5h5"}],["path",{"d":"M12 7v5l4 2"}]],
+        [["path",{"d":"M15 10V9"}],["path",{"d":"M16.472 15a6 6 0 0 1-8.943 0"}],["path",{"d":"M9 10V9"}],["circle",{"cx":"12","cy":"12","r":"10"}]],
+        [["circle",{"cx":"11","cy":"4","r":"2"}],["circle",{"cx":"18","cy":"8","r":"2"}],["circle",{"cx":"20","cy":"16","r":"2"}],["path",{"d":"M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045q-.64-2.065-2.7-2.705A3.5 3.5 0 0 1 5.5 10Z"}]],
+        [["path",{"d":"M12 6.528V3a1 1 0 0 1 1-1"}],["path",{"d":"M18.237 21A15 15 0 0 0 22 11a6 6 0 0 0-10-4.472A6 6 0 0 0 2 11a15.1 15.1 0 0 0 3.763 10 3 3 0 0 0 3.648.648 5.5 5.5 0 0 1 5.178 0A3 3 0 0 0 18.237 21"}]],
+        [["path",{"d":"M11 7a16 16 20 0 1 10.98 4.362"}],["path",{"d":"M12 12a13 13 0 0 1-8.66 5"}],["path",{"d":"M16.83 13.634a16 16 0 0 1-9.267 7.328"}],["path",{"d":"M20.66 17A13 13 0 0 0 12 12a13 13 0 0 1 0-10"}],["path",{"d":"M8.17 15.366a16 16 0 0 1-1.713-11.69"}],["circle",{"cx":"12","cy":"12","r":"10"}]],
+        [["path",{"d":"m21 8-2 2-1.5-3.7A2 2 0 0 0 15.646 5H8.4a2 2 0 0 0-1.903 1.257L5 10 3 8"}],["path",{"d":"M7 14h.01"}],["path",{"d":"M17 14h.01"}],["rect",{"width":"18","height":"8","x":"3","y":"10","rx":"2"}],["path",{"d":"M5 18v2"}],["path",{"d":"M19 18v2"}]],
+        [["path",{"d":"M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"}],["path",{"d":"M9 18h6"}],["path",{"d":"M10 22h4"}]],
+        [["path",{"d":"M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"}]],
+        [["path",{"d":"M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"}]]
+    ];
+    function drawIcon(shapes) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '1.8');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        for (const [name, attributes] of shapes) {
+            const shape = document.createElementNS(ns, name);
+            for (const [key, value] of Object.entries(attributes)) shape.setAttribute(key, value);
+            svg.append(shape);
+        }
+        return svg;
+    }
+
     // Tạo search container với icon
     const searchContainer = document.createElement('div');
     searchContainer.style.position = 'relative';
     searchContainer.style.width = '100%';
-    
+
     const searchIcon = document.createElement('div');
     searchIcon.setAttribute('class', 'emoji-search-icon');
     searchIcon.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>';
-    
+
     const searchBox = document.createElement('input');
     searchBox.setAttribute('type', 'text');
     searchBox.setAttribute('class', 'emoji-search');
     searchBox.setAttribute('placeholder', 'Search emoji');
-    
+
     searchContainer.appendChild(searchIcon);
     searchContainer.appendChild(searchBox);
-    
-    // Render tất cả emoji với category headers
-    const renderAllEmojis = () => {
-        emojiGroup.innerHTML = '';
-        
-        categoryNames.forEach((catName, index) => {
-            const emojisInCategory = categories[catName] || [];
-            
-            // Tạo category header (luôn hiển thị dù chưa có emoji)
-            const categoryHeader = document.createElement('div');
-            categoryHeader.setAttribute('class', 'emoji-category-header');
-            categoryHeader.setAttribute('data-category', catName);
-            categoryHeader.textContent = categoryLabels[index];
-            emojiGroup.appendChild(categoryHeader);
-            
-            // Thêm emojis của category này (nếu có)
-            if (emojisInCategory.length > 0) {
-                groupEmoji(fb_dtsg, user_id, emojiGroup, emojisInCategory);
-            } else if (catName === 'Recent') {
-                // Hiển thị thông báo khi chưa có emoji gần đây
-                const emptyRecent = document.createElement('div');
-                emptyRecent.setAttribute('class', 'empty-recent');
-                emptyRecent.innerHTML = `
-                    <svg viewBox="0 0 24 24" width="32" height="32" fill="#666">
-                        <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10 10-4.5 10-10S17.5 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm.5-13H11v6l5.2 3.2.8-1.3-4.5-2.7V7z"/>
-                    </svg>
-                    <p>No emoji used yet</p>
-                    <span>Emoji you use will appear here</span>
-                `;
-                emojiGroup.appendChild(emptyRecent);
-            }
-        });
-    };
-    
-    // Search functionality với debounce
-    let isSearching = false;
-    let searchTimeout = null;
-    
-    searchBox.addEventListener('input', (e) => {
-        const searchTerm = e.target.value.toLowerCase().trim();
-        
-        // Clear timeout cũ nếu có
-        if (searchTimeout) {
-            clearTimeout(searchTimeout);
-        }
-        
-        // Nếu không có từ khóa, render lại ngay
-        if (!searchTerm) {
-            isSearching = false;
-            renderAllEmojis();
-            return;
-        }
-        
-        // Debounce: chờ 300ms sau khi ngừng gõ mới search
-        searchTimeout = setTimeout(() => {
-            isSearching = true;
-            emojiGroup.innerHTML = '';
-            
-            const searchHeader = document.createElement('div');
-            searchHeader.setAttribute('class', 'emoji-category-header');
-            searchHeader.textContent = 'Search Results';
-            emojiGroup.appendChild(searchHeader);
-            
-            const searchResults = allEmojis.filter(emoji => {
-                const emojiName = getEmojiName(emoji).toLowerCase();
-                return emojiName.includes(searchTerm) || emoji.value.includes(searchTerm);
-            });
-            
-            if (searchResults.length > 0) {
-                // Giới hạn kết quả để tránh lag
-                const limitedResults = searchResults.slice(0, 100);
-                groupEmoji(fb_dtsg, user_id, emojiGroup, limitedResults);
-                
-                if (searchResults.length > 100) {
-                    const moreInfo = document.createElement('div');
-                    moreInfo.style.cssText = 'text-align: center; padding: 10px; color: #999; grid-column: 1 / -1; font-size: 12px;';
-                    moreInfo.textContent = `Showing 100/${searchResults.length} results. Try a more specific search.`;
-                    emojiGroup.appendChild(moreInfo);
-                }
-            } else {
-                emojiGroup.innerHTML += '<div style="text-align: center; padding: 20px; color: #999; grid-column: 1 / -1;">No results found</div>';
-            }
-        }, 300);
-    });
-    
-    // Tạo category tabs
+
     const categoryTabs = document.createElement('div');
-    categoryTabs.setAttribute('class', 'emoji-category-tabs');
-    
-    categoryNames.forEach((catName, index) => {
+    categoryTabs.className = 'emoji-category-tabs';
+    searchBox.setAttribute('aria-label', 'Search emoji');
+    const surface = document.createElement('div');
+    surface.className = 'emoji-surface';
+    emojiGroup.append(surface);
+
+    // Keep a small buffer on both sides of the viewport, even during fast scrolls.
+    const rowHeight = 40;
+    const columns = 8;
+    const rendered = new Map();
+    let rows = [];
+    let starts = [];
+    let active = -1;
+    let scrollFrame;
+    function paintRows() {
+        scrollFrame = null;
+        if (menuContainer.hidden || !rows.length) return;
+        const top = emojiGroup.scrollTop;
+        const first = Math.max(0, Math.floor(top / rowHeight) - 3);
+        const last = Math.min(rows.length, Math.ceil((top + emojiGroup.clientHeight) / rowHeight) + 3);
+        for (const [index, node] of rendered) {
+            if (index < first || index >= last) {
+                node.remove();
+                rendered.delete(index);
+            }
+        }
+        for (let i = first; i < last; i++) {
+            if (rendered.has(i)) continue;
+            const row = document.createElement('div');
+            row.style.top = i * rowHeight + 'px';
+            if (typeof rows[i] === 'string') {
+                row.className = 'emoji-category-header';
+                row.textContent = rows[i];
+            } else {
+                row.className = 'emoji-row';
+                for (const emoji of rows[i]) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'emoji';
+                    button.title = emoji.name;
+                    button.setAttribute('aria-label', button.title);
+                    button.dataset.value = emoji.value;
+                    const [x, y] = positions[emoji.value];
+                    button.style.backgroundPosition = -x + 'px ' + -y + 'px';
+                    row.append(button);
+                }
+            }
+            const next = rendered.get(i + 1);
+            surface.insertBefore(row, next || null);
+            rendered.set(i, row);
+        }
+        const index = starts.findLastIndex(start => start <= top + 2);
+        if (index !== active) {
+            categoryTabs.children[active]?.classList.remove('active');
+            categoryTabs.children[index]?.classList.add('active');
+            active = index;
+        }
+    }
+    emojiGroup.addEventListener('scroll', () => {
+        if (!scrollFrame) scrollFrame = requestAnimationFrame(paintRows);
+    }, { passive: true });
+    new ResizeObserver(paintRows).observe(emojiGroup);
+    emojiGroup.addEventListener('click', event => {
+        const button = event.target.closest('.emoji');
+        if (!button) return;
+        const emoji = byValue.get(button.dataset.value);
+        if (!emoji) return;
+        const icon = makeIcon(emoji.value, positions[emoji.value]);
+        const origin = button.getBoundingClientRect();
+        if (!reducedMotion.matches) {
+            button.animate([{ transform: 'scale(1)' }, { transform: 'scale(.74)' },
+                { transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 240 });
+        }
+        sendEmoji(emoji, icon, origin);
+        if (!reducedMotion.matches) {
+            const exit = menuContainer.animate([
+                { opacity: 1, transform: 'none' },
+                { opacity: 0, transform: 'translateY(12px) scale(.93)' }
+            ], { duration: 175, delay: 70, easing: 'ease-in', fill: 'forwards' });
+            exit.onfinish = () => { close(); exit.cancel(); };
+        } else close();
+    });
+
+    function renderAllEmojis() {
+        const term = searchBox.value.toLowerCase().trim();
+        rows = [];
+        starts = [];
+        function addSection(label, items) {
+            rows.push(label);
+            for (let i = 0; i < items.length; i += columns) {
+                rows.push(items.slice(i, i + columns));
+            }
+        }
+        if (term) {
+            const matches = allEmojis.filter(item =>
+                item.name.toLowerCase().includes(term) || item.value.includes(term));
+            addSection(matches.length ? 'Search Results' : 'No results found', matches);
+        } else {
+            categoryNames.forEach((name, index) => {
+                const items = categories[name] || [];
+                starts.push(rows.length * rowHeight);
+                if (items.length) addSection(categoryLabels[index], items);
+            });
+        }
+        surface.replaceChildren();
+        rendered.clear();
+        surface.style.height = rows.length * rowHeight + 'px';
+        emojiGroup.scrollTop = 0;
+        paintRows();
+    }
+    searchBox.addEventListener('input', () => {
+        if (data) renderAllEmojis();
+    });
+    categoryNames.forEach((name, index) => {
         const tab = document.createElement('button');
-        tab.setAttribute('class', 'emoji-category-tab' + (index === 0 ? ' active' : ''));
-        tab.setAttribute('data-category', catName);
-        tab.innerHTML = categoryIconsSVG[catName];
+        tab.className = 'emoji-category-tab';
+        tab.type = 'button';
+        tab.dataset.category = name;
+        tab.append(drawIcon(categoryIcons[index]));
         tab.title = categoryLabels[index];
-        
-        tab.addEventListener('click', () => {
-            if (isSearching) {
+        tab.setAttribute('aria-label', tab.title);
+        tab.onclick = () => {
+            if (!data) return;
+            if (searchBox.value) {
                 searchBox.value = '';
-                isSearching = false;
                 renderAllEmojis();
             }
-            
-            // Update active tab
-            categoryTabs.querySelectorAll('.emoji-category-tab').forEach(t => t.classList.remove('active'));
-            tab.classList.add('active');
-            
-            // Scroll to category
-            const categoryHeader = emojiGroup.querySelector(`[data-category="${catName}"]`);
-            if (categoryHeader) {
-                categoryHeader.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-        });
-        
-        categoryTabs.appendChild(tab);
+            emojiGroup.scrollTo({
+                top: starts[index],
+                behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+            });
+        };
+        categoryTabs.append(tab);
     });
-    
-    // Initial render - hiển thị tất cả
-    renderAllEmojis();
-    
-    // Scroll listener để update active tab
-    emojiGroup.addEventListener('scroll', () => {
-        if (isSearching) return;
-        
-        const headers = emojiGroup.querySelectorAll('.emoji-category-header');
-        const scrollTop = emojiGroup.scrollTop;
-        
-        headers.forEach((header, index) => {
-            const headerTop = header.offsetTop - emojiGroup.offsetTop;
-            const nextHeader = headers[index + 1];
-            const nextHeaderTop = nextHeader ? nextHeader.offsetTop - emojiGroup.offsetTop : emojiGroup.scrollHeight;
-            
-            if (scrollTop >= headerTop - 10 && scrollTop < nextHeaderTop - 10) {
-                const catName = header.getAttribute('data-category');
-                categoryTabs.querySelectorAll('.emoji-category-tab').forEach(t => t.classList.remove('active'));
-                const activeTab = categoryTabs.querySelector(`[data-category="${catName}"]`);
-                if (activeTab) activeTab.classList.add('active');
-            }
-        });
-    });
-    
+
     // Thêm các phần tử vào menu container theo thứ tự: search, emojiGroup, tabs
     menuContainer.appendChild(searchContainer);
     menuContainer.appendChild(emojiGroup);
     menuContainer.appendChild(categoryTabs);
-    // Tạo phần "More Reactions"
-    const moreReactions = document.createElement('div');
-    moreReactions.setAttribute('class', 'more-reactions');
-    moreReactions.appendChild(btnReact);
-    moreReactions.appendChild(menuContainer);
-    // Kiểm tra và tạo nút react, tạo menu
-    
-    const injectInitialMoreReactions = () => {
-        const storiesFooter = document.querySelector(`.${FB_CLASSES.storiesFooter.split(' ').join('.')}`);
-        if (!storiesFooter) return false;
-        const defaultReactions = Array.from(storiesFooter.querySelectorAll(`.${FB_CLASSES.defaultReactions.split(' ').join('.')}`))
-            .find(el => el.offsetWidth === 336);
-        const container = defaultReactions.parentElement;
-        if (container) {
-            container.style.display = 'flex';
-            container.style.flexWrap = 'nowrap';
-            container.style.alignItems = 'center';
-            container.style.justifyContent = 'center';
-        }
-        if (!defaultReactions) return false;
-        if (!storiesFooter.querySelector('.more-reactions')) {
-            defaultReactions.insertAdjacentElement('afterend', moreReactions);
-            return true;
-        }
-        return false;
-    };
-    const timeoutCheckStoriesFooter = setInterval(() => {
-        if (injectInitialMoreReactions()) {
-            clearInterval(timeoutCheckStoriesFooter);
-        }
-    }, 100);
+    return { root, close };
 }
 
-(function () {
-    'use strict';
-    let isMoreReactionsAdded = false;
-    // Hàm kiểm tra và chèn/sửa vị trí "More Reactions"
-    function injectMoreReactions(moreReactions) {
-        const storiesFooter = document.querySelector(`.${FB_CLASSES.storiesFooter.split(' ').join('.')}`);
-        if (!storiesFooter) return false;
-        const defaultReactions = Array.from(storiesFooter.querySelectorAll(`.${FB_CLASSES.defaultReactions.split(' ').join('.')}`))
-            .find(el => el.offsetWidth === 336);
-        const container = defaultReactions.parentElement;
-        if (container) {
-            container.style.display = 'flex';
-            container.style.flexWrap = 'nowrap';
-            container.style.alignItems = 'center';
-            container.style.justifyContent = 'center';
-        }
-        if (!defaultReactions) {
-            // Nếu reactions mặc định không tồn tại, xóa "More Reactions"
-            if (moreReactions.parentElement) {
-                moreReactions.parentElement.removeChild(moreReactions);
-                isMoreReactionsAdded = false;
-            }
-            return false;
-        }
-        const currentMoreReactions = storiesFooter.querySelector('.more-reactions');
-        if (currentMoreReactions) {
-            // Nếu "More Reactions" đã tồn tại nhưng sai vị trí, di chuyển nó
-            if (currentMoreReactions.previousElementSibling !== defaultReactions) {
-                defaultReactions.insertAdjacentElement('afterend', currentMoreReactions);
-            }
-            isMoreReactionsAdded = true;
-        } else {
-            // Nếu chưa có, chèn mới
-            defaultReactions.insertAdjacentElement('afterend', moreReactions);
-            isMoreReactionsAdded = true;
-        }
-        return true;
-    }
-    // Hàm thiết lập theo dõi DOM
-    function setupContentEditableTracking() {
-        const moreReactions = document.querySelector('.more-reactions');
-        if (!moreReactions) return;
-        // Theo dõi DOM liên tục
-        const observer = new MutationObserver(() => {
-            injectMoreReactions(moreReactions);
-        });
-        observer.observe(document.body, { childList: true, subtree: true });
-    }
-    // Gọi hàm khi trang tải
-    window.addEventListener('load', setupContentEditableTracking);
-    // Theo dõi thay đổi DOM để chạy lại nếu "More Reactions" bị xóa
-    const observer = new MutationObserver(() => {
-        if (!document.querySelector('.more-reactions')) {
-            isMoreReactionsAdded = false;
-        }
-        setupContentEditableTracking();
+// Only display confirmed replies for the current viewer. Never edit React's children.
+const pendingIcons = [];
+const clippedIcons = new Set();
+let feedbackStory;
+function restoreNativeIcons() {
+    for (const node of clippedIcons) node.removeAttribute('data-allreacts-overflow');
+    clippedIcons.clear();
+}
+const flights = new Set();
+let strip;
+let nativeGroup;
+let nativeSnapshot = '';
+let feedbackFrame;
+const feedbackObserver = new MutationObserver(records => {
+    if (strip?.isConnected && records.every(record => {
+        if (record.target.closest?.('#allreacts-picker')) return true;
+        if (nativeGroup) return nativeGroup.isConnected && !nativeGroup.parentElement.contains(record.target);
+        return !Array.from(record.addedNodes).some(node => node.nodeType === 1 &&
+            (node.matches('img[width="18"], .x14atkfc') || node.querySelector('img[width="18"]')));
+    })) return;
+    if (!feedbackFrame) feedbackFrame = requestAnimationFrame(() => {
+        feedbackFrame = null;
+        syncFeedback();
     });
-    observer.observe(document.body, { childList: true, subtree: true });
-})();
+});
 
-// Hàm tìm nút phát/tạm dừng story
-function getButton() {
-    const buttons = document.querySelectorAll('[role="button"]');
-    // Lọc tất cả nút có chứa div class cụ thể
-    const matched = Array.from(buttons).filter(button =>
-        button.querySelector(`div.${FB_CLASSES.buttonDiv.split(' ').join('.')}`)
-    );
-    // Trả về nút thứ 2 (index 1), nếu có
-    return matched[1] || null;
+function resetFeedback() {
+    feedbackObserver.disconnect();
+    strip?.remove();
+    strip = nativeGroup = null;
+    nativeSnapshot = '';
+    pendingIcons.length = 0;
+    feedbackStory = null;
+    restoreNativeIcons();
+    for (const flight of flights) flight.cancel();
+    flights.clear();
 }
 
-// Hàm lấy categories từ data mới
-function getCategoriesFromData(emojiData) {
-    const categories = {
-        'Recent': []
+function makeIcon(value, position) {
+    const icon = document.createElement('span');
+    icon.className = 'ar-reaction-icon';
+    icon.role = 'img';
+    icon.setAttribute('aria-label', value);
+    icon.style.backgroundImage = picker.root.style.getPropertyValue('--facebook-sheet');
+    icon.style.backgroundPosition = -position[0] + 'px ' + -position[1] + 'px';
+    return icon;
+}
+
+function storyBounds() {
+    const rail = anchor.getBoundingClientRect();
+    // The reply bar is centered on the viewer even when the sidebar is open.
+    const bar = slot?.hasAttribute('data-allreacts-slot') ? slot.parentElement : null;
+    const rect = bar?.getBoundingClientRect();
+    const center = rect ? rect.left + rect.width / 2 : rail.right - 168;
+    const bottom = rail.top - 14;
+    const height = Math.max(100, bottom - 12);
+    const width = Math.min(innerWidth - 20, height * 9 / 16);
+    const left = Math.min(innerWidth - width - 8, Math.max(8, center - width / 2));
+    for (const el of document.elementsFromPoint(left + width / 2, height / 2)) {
+        if (el.closest('#allreacts-picker')) continue;
+        const box = el.getBoundingClientRect();
+        if (box.height > height * .65 && Math.abs(box.width / box.height - 9 / 16) < .08) return box;
+    }
+    return { left, width, height, bottom };
+}
+
+function flyReaction(icon, origin) {
+    if (!anchor?.isConnected) return;
+    const box = storyBounds();
+    const startX = Math.max(box.left + 25, Math.min(origin.left + origin.width / 2, box.left + box.width - 25));
+    const startY = box.bottom + 20;
+    const x = startX + (box.left + box.width * .58 - startX) * .35;
+    const y = box.bottom - 56;
+    const rise = Math.min(330, box.height * .48);
+    const node = icon.cloneNode();
+    node.classList.add('ar-flying');
+    node.setAttribute('aria-hidden', 'true');
+    document.body.append(node);
+    const pose = (cx, cy, scale, angle) =>
+        'translate3d(' + (cx - 16) + 'px,' + (cy - 16) + 'px,0) rotate(' + angle + 'deg) scale(' + scale + ')';
+    const animation = node.animate([
+        { transform: pose(startX, startY, .5, 0), opacity: 0, offset: 0 },
+        { transform: pose(startX, startY - 26, 1.12, -5), opacity: 1, offset: .08 },
+        { transform: pose(x, y, 1.52, 5), offset: .21 },
+        { transform: pose(x - 13, y - rise * .34, 1.36, -4), offset: .45 },
+        { transform: pose(x + 6, y - rise * .7, 1.48, 6), opacity: 1, offset: .73 },
+        { transform: pose(x - 4, y - rise, .75, -3), opacity: 0 }
+    ], { duration: 1150, delay: 95, easing: 'cubic-bezier(.22,.48,.4,1)', fill: 'both' });
+    flights.add(animation);
+    animation.onfinish = animation.oncancel = () => {
+        node.remove();
+        flights.delete(animation);
     };
-    
-    // Lấy lịch sử emoji và sắp xếp theo thứ tự sử dụng gần nhất
-    const emojiHistory = JSON.parse(localStorage.getItem('emojiHistory')) || [];
-    const allEmojis = getAllEmojisFromData(emojiData);
-    
-    // Map theo thứ tự trong history (gần nhất trước)
-    categories['Recent'] = emojiHistory
-        .map(h => allEmojis.find(emoji => emoji.value === h.value) || h)
-        .filter(emoji => emoji && emoji.url)
-        .slice(0, 30);
-    
-    // Nếu data có cấu trúc categories mới
-    if (emojiData.categories && Array.isArray(emojiData.categories)) {
-        emojiData.categories.forEach(cat => {
-            categories[cat.id] = cat.emojis || [];
-        });
-    } else if (Array.isArray(emojiData)) {
-        // Fallback cho cấu trúc cũ (mảng emoji đơn giản)
-        categories['people'] = emojiData;
-    }
-    
-    return categories;
+    return animation;
 }
 
-// Hàm lấy tất cả emoji từ data (để search)
-function getAllEmojisFromData(emojiData) {
-    let allEmojis = [];
-    
-    if (emojiData.categories && Array.isArray(emojiData.categories)) {
-        emojiData.categories.forEach(cat => {
-            if (cat.emojis && Array.isArray(cat.emojis)) {
-                allEmojis = allEmojis.concat(cat.emojis);
+// Read the visible viewer, never the Recent tab or another preloaded Story.
+function readNativeRow() {
+    const box = storyBounds();
+    let bestDistance = Infinity;
+    let group;
+    for (const img of document.querySelectorAll('img[alt][width="18"][height="18"]')) {
+        if (img.closest('[aria-hidden="true"], #allreacts-picker')) continue;
+        let node = img.parentElement;
+        for (let depth = 0; depth < 5 && node; depth++, node = node.parentElement) {
+            let label = node.nextElementSibling;
+            if (label && label === strip) label = label.nextElementSibling;
+            if (!label || !/^(Đã gửi|Sent)(?:\s|$)/i.test(label.textContent.trim())) continue;
+            const rect = label.getBoundingClientRect();
+            if (!rect.width || !rect.height || rect.bottom <= 0 || rect.top >= innerHeight ||
+                rect.right <= 0 || rect.left >= innerWidth || getComputedStyle(label).visibility === 'hidden') continue;
+            const distance = Math.abs(rect.bottom - box.bottom) +
+                Math.abs(rect.left - box.left - box.width / 2);
+            if (distance < bestDistance && rect.bottom > box.bottom - 120 && rect.left < box.left + box.width &&
+                rect.right > box.left) {
+                bestDistance = distance;
+                group = node;
             }
-        });
-    } else if (Array.isArray(emojiData)) {
-        allEmojis = emojiData;
+            break;
+        }
     }
-    
-    return allEmojis;
+    const images = group ? [...group.querySelectorAll('img[alt][width="18"][height="18"]')] : [];
+    return { group, images, snapshot: JSON.stringify(images.map(img => img.alt)) };
 }
 
-// Hàm thêm emoji vào nhóm emoji
-function groupEmoji(fb_dtsg, user_id, emojiGroup, emojiList) {
-    let tooltipTimeout;
-    const svgPath = FB_CLASSES.svgPath;
-    // Tạo Intersection Observer để lazy load hình ảnh
-    const observer = new IntersectionObserver((entries, observer) => {
-        entries.forEach(entry => {
-            if (entry.isIntersecting) {
-                const emojiLi = entry.target;
-                const emojiImage = emojiLi.querySelector('.emoji-image');
-                /* const emojiImageAnim = emojiLi.querySelector('.emoji-image-anim'); */
-                if (emojiImage && emojiImage.dataset.src) {
-                    emojiImage.src = emojiImage.dataset.src;
-                    emojiImage.removeAttribute('data-src');
+function syncFeedback(icon, before) {
+    if ((!icon && !pendingIcons.length) || !anchor?.isConnected || location.pathname !== activePath) return;
+    if (feedbackStory && feedbackStory !== getStoryId()) resetFeedback();
+    if (!icon && !pendingIcons.length) return;
+    const { group, images, snapshot } = readNativeRow();
+    if (!icon && strip?.isConnected && group === nativeGroup && snapshot === nativeSnapshot && group) return;
+    feedbackObserver.disconnect();
+    restoreNativeIcons();
+    // A fresh native row supersedes locally displayed reactions. A repeated
+    // emoji counts as a new click unless Facebook already rendered this reply.
+    if (group && snapshot !== nativeSnapshot) {
+        if (nativeSnapshot && nativeSnapshot !== '[]') pendingIcons.length = 0;
+        else if (pendingIcons.length) {
+            const values = images.map(img => img.alt);
+            for (let n = Math.min(values.length, pendingIcons.length); n > 0; n--) {
+                if (values.slice(-n).every((v, i) => v === pendingIcons[i].ariaLabel)) {
+                    pendingIcons.splice(0, n);
+                    break;
                 }
-                /* if (emojiImageAnim && emojiImageAnim.dataset.src) {
-                    emojiImageAnim.src = emojiImageAnim.dataset.src;
-                    emojiImageAnim.removeAttribute('data-src');
-                } */
-                emojiLi.classList.add('emoji-appear');
-                observer.unobserve(emojiLi);
             }
-        });
-    }, {
-        rootMargin: "0px 0px 100px 0px"
+        }
+    }
+    if (icon && !(group && before !== snapshot && images.at(-1)?.alt === icon.ariaLabel)) {
+        feedbackStory = getStoryId();
+        pendingIcons.push(icon);
+        if (pendingIcons.length > 5) pendingIcons.shift();
+    }
+    nativeGroup = group;
+    if (group) nativeSnapshot = snapshot;
+    if (!pendingIcons.length) {
+        strip?.remove();
+        return;
+    }
+    strip ??= document.createElement('div');
+    strip.setAttribute('role', 'status');
+    strip.className = group ? 'ar-sent-inline' : 'ar-sent-overlay';
+    strip.replaceChildren(...pendingIcons);
+    if (group) {
+        // Leave Facebook's images and recipient label in place. Only trim
+        // the oldest cells while our confirmed additions occupy their space.
+        for (const img of images.slice(0, Math.max(0, images.length + pendingIcons.length - 5))) {
+            let cell = img;
+            while (cell.parentElement !== group && cell.parentElement.querySelectorAll('img').length === 1) {
+                cell = cell.parentElement;
+            }
+            cell.setAttribute('data-allreacts-overflow', '');
+            clippedIcons.add(cell);
+        }
+        group.after(strip);
+        strip.style.removeProperty('left');
+        strip.style.removeProperty('top');
+    } else {
+        const box = storyBounds();
+        strip.style.left = box.left + 14 + 'px';
+        strip.style.top = box.bottom - 40 + 'px';
+        strip.append(document.documentElement.lang.startsWith('vi') ? 'Đã gửi' : 'Sent');
+        if (strip.parentElement !== document.body) document.body.append(strip);
+    }
+    if (icon?.isConnected && !reducedMotion.matches) {
+        icon.animate([
+            { transform: 'translateY(6px) scale(.35)', opacity: 0 },
+            { transform: 'translateY(-3px) scale(1.25)', opacity: 1, offset: .6 },
+            { transform: 'none', opacity: 1 }
+        ], { duration: 330, easing: 'ease-out' });
+    }
+    feedbackObserver.observe(document.body, {
+        subtree: true, childList: true, attributes: true, attributeFilter: ['alt', 'aria-hidden']
     });
-    // Lặp qua từng emoji trong danh sách
-    emojiList.forEach(emoji => {
-        const emojiLi = document.createElement('li');
-        emojiLi.setAttribute('class', 'emoji');
-        emojiLi.setAttribute('value', emoji.value);
-        const emojiImage = document.createElement('img');
-        emojiImage.setAttribute('class', 'emoji-image');
-        emojiImage.setAttribute('data-src', emoji.url);
-        emojiLi.appendChild(emojiImage);
-        /* const emojiImageAnim = document.createElement('img');
-        emojiImageAnim.setAttribute('class', 'emoji-image-anim');
-        emojiImageAnim.setAttribute('data-src', emoji.image_anim_url);
-        emojiLi.appendChild(emojiImageAnim); */
-        observer.observe(emojiLi);
-        const tooltip = document.createElement('div');
-        tooltip.classList.add('info-emoji');
-        tooltip.textContent = getEmojiName(emoji);
-        // Sự kiện khi chuột vào emoji
-        emojiLi.addEventListener('mouseenter', () => {
-            const stopButton = getButton();
-            if (stopButton) {
-                const svgCheck = document.querySelector(svgPath);
-                if (!svgCheck && !storyState) {
-                    stopButton.click();
-                    storyState = true;
-                }
-            }
-            // Reset và chạy lại animation của emoji-image-anim
-            /* emojiImageAnim.src = ''; // Xóa src để reset GIF
-            emojiImageAnim.src = emoji.image_anim_url; // Tải lại để chạy từ đầu */
-            tooltipTimeout = setTimeout(() => {
-                tooltip.style.opacity = '1';
-                tooltip.style.transform = 'translateY(0)';
-            }, 500);
-            document.body.appendChild(tooltip);
-            const rect = emojiLi.getBoundingClientRect();
-            const tooltipRect = tooltip.getBoundingClientRect();
-            const leftPosition = rect.left + window.pageXOffset + (rect.width / 2) - (tooltipRect.width / 2);
-            const topPosition = rect.bottom + window.pageYOffset + 5;
-            tooltip.style.left = `${leftPosition}px`;
-            tooltip.style.top = `${topPosition}px`;
-            const rightEdge = leftPosition + tooltipRect.width;
-            const bottomEdge = topPosition + tooltipRect.height;
-            if (rightEdge > window.innerWidth) {
-                tooltip.style.left = `${window.innerWidth - tooltipRect.width - 10}px`;
-            }
-            if (bottomEdge > window.innerHeight) {
-                tooltip.style.top = `${rect.top + window.pageYOffset - tooltipRect.height - 5}px`;
-            }
-            const menuRect = emojiGroup.getBoundingClientRect();
-            if (bottomEdge > menuRect.bottom) {
-                tooltip.style.top = `${rect.top + window.pageYOffset - tooltipRect.height - 5}px`;
-            } else if (topPosition < menuRect.top) {
-                tooltip.style.top = `${rect.bottom + window.pageYOffset + 5}px`;
-            }
-        });
-        // Sự kiện khi chuột rời khỏi emoji
-        emojiLi.addEventListener('mouseleave', () => {
-            // Reset animation về trạng thái đầu tiên
-            /* emojiImageAnim.src = ''; // Xóa src để dừng GIF
-            emojiImageAnim.src = emoji.image_anim_url; // Tải lại để reset về khung đầu */
-            clearTimeout(tooltipTimeout);
-            tooltip.style.opacity = '0';
-            tooltip.style.transform = 'translateY(10px)';
-            setTimeout(() => {
-                if (tooltip.parentElement) {
-                    tooltip.parentElement.removeChild(tooltip);
-                }
-            }, 200);
-        });
-        // Sự kiện khi người dùng click vào emoji
-        emojiLi.onclick = async function () {
-            emojiLi.style.backgroundColor = 'rgba(165, 165, 165, 0.9)';
-            emojiLi.style.borderRadius = '5px';
-            emojiImage.style.transform = 'scale(1.2)';
-            setTimeout(() => {
-                emojiLi.style.backgroundColor = '';
-                emojiImage.style.transform = 'scale(1)';
-            }, 200);
-            const storyId = getStoryId();
-            try {
-                saveEmojiToHistory(emoji.value, emoji.url, emoji.name);
-                await reactStory(user_id, fb_dtsg, storyId, emoji.value);
-            } catch (e) {
-                console.error(e);
-            }
+}
+
+async function sendEmoji(emoji, icon, origin) {
+    const path = location.pathname;
+    if (Date.now() - lastReactStoryAt < 250) return;
+    lastReactStoryAt = Date.now();
+    const storyId = getStoryId();
+    const before = readNativeRow().snapshot;
+    const flight = reducedMotion.matches ? null : flyReaction(icon, origin);
+    try {
+        await AllReactsAPI.send(storyId, emoji.value);
+    } catch (error) {
+        flight?.cancel();
+        const messages = {
+            LIMIT: 'Facebook is limiting reactions. Please wait before trying again.',
+            SESSION: 'Cannot identify the Story or session. Refresh Facebook.',
+            REJECTED: 'Facebook rejected the reaction.'
         };
-        emojiGroup.appendChild(emojiLi);
-        emojiGroup.addEventListener('mouseleave', () => {
-            const playButton = getButton();
-            if (playButton && storyState) {
-                const svgCheck = document.querySelector(svgPath);
-                if (svgCheck) {
-                    playButton.click();
-                }
-            }
-            storyState = false;
-        });
-    });
+        showError(messages[error.message] || 'Could not confirm delivery. Check the Story before retrying.');
+        return;
+    }
+    if (path === location.pathname && storyId === getStoryId()) syncFeedback(icon, before);
+    recentChanged = true;
+    recentValues = [emoji.value, ...recentValues.filter(value => value !== emoji.value)].slice(0, 30);
+    await extension.storage.local.set({ recentValues }).catch(() => {});
 }
 
-function saveEmojiToHistory(emojiValue, emojiImageUrl, emojiName = null) {
-    // Lấy lịch sử emoji từ localStorage (nếu không có thì khởi tạo mảng rỗng)
-    let emojiHistory = JSON.parse(localStorage.getItem('emojiHistory')) || [];
-    // Tạo đối tượng emoji mới (bao gồm cả name nếu có)
-    const emoji = { value: emojiValue, url: emojiImageUrl };
-    if (emojiName) {
-        emoji.name = emojiName;
-    }
-    // Kiểm tra xem emoji đã tồn tại trong lịch sử hay chưa
-    const emojiIndex = emojiHistory.findIndex(item => item.value === emojiValue);
-    // Nếu emoji đã có trong lịch sử, xóa nó khỏi mảng
-    if (emojiIndex !== -1) {
-        emojiHistory.splice(emojiIndex, 1);
-    }
-    // Thêm emoji mới vào đầu mảng
-    emojiHistory.unshift(emoji);
-    // Giới hạn tối đa 30 emoji gần đây
-    if (emojiHistory.length > 30) {
-        emojiHistory.pop();
-    }
-    // Lưu lại lịch sử emoji vào localStorage
-    localStorage.setItem('emojiHistory', JSON.stringify(emojiHistory));
-}
-
-/**
- * Hiển thị một thông báo toast trên màn hình
- * @param {string} message - Nội dung thông báo
- * @param {string} type - Loại thông báo ('loading' | 'success' | 'error')
- * @returns {HTMLElement} - Trả về phần tử toast vừa tạo
- */
-function showToast(message, type = 'info') {
-    // Tạo phần tử div cho toast
+function showError(message) {
+    document.querySelector('.allreacts-toast')?.remove();
     const toast = document.createElement('div');
-    toast.className = `toast ${type}`;
+    toast.className = 'allreacts-toast error';
+    toast.setAttribute('role', 'alert');
     toast.textContent = message;
-    // Nếu là loading, lưu ID để cập nhật sau này
-    if (type === 'loading') {
-        toast.dataset.loadingId = `loading-${Date.now()}`;
-    }
-    // Nếu không phải loading, thêm progress bar
-    if (type !== 'loading') {
-        const progressBar = document.createElement('div');
-        progressBar.className = 'progress-bar';
-        toast.appendChild(progressBar);
-        setTimeout(() => {
-            progressBar.style.width = '0%';
-        }, 100);
-    }
-    // Thêm toast vào body
-    document.body.appendChild(toast);
-    toasts.push(toast);
-    updateToastPositions();
-    // Nếu không phải loading, tự động xóa sau 3 giây
-    if (type !== 'loading') {
-        setTimeout(() => removeToast(toast), 3000);
-    }
-    return toast;
+    document.body.append(toast);
+    setTimeout(() => toast.remove(), 4000);
 }
-
-/**
- * Cập nhật vị trí của các toast để chúng xếp chồng lên nhau
- */
-function updateToastPositions() {
-    toasts.forEach((toast, index) => {
-        toast.style.bottom = `${20 + index * 50}px`;
-    });
-}
-
-/**
- * Xóa một toast khỏi giao diện và mảng
- * @param {HTMLElement} toast - Phần tử toast cần xóa
- */
-function removeToast(toast) {
-    toast.style.opacity = '0';
-    setTimeout(() => {
-        toast.remove();
-        toasts = toasts.filter(t => t !== toast);
-        updateToastPositions();
-    }, 500);
-}
-
-/**
- * Cập nhật một toast loading thành success hoặc error
- * @param {string} loadingId - ID của toast loading cần thay thế
- * @param {string} newMessage - Thông báo mới
- * @param {string} newType - Loại mới ('success' hoặc 'error')
- */
-function updateToast(loadingId, newMessage, newType) {
-    const loadingToast = toasts.find(toast => toast.dataset.loadingId === loadingId);
-    if (loadingToast) {
-        loadingToast.textContent = newMessage;
-        loadingToast.className = `toast ${newType}`;
-        delete loadingToast.dataset.loadingId;
-        // Thêm progress bar nếu là success/error
-        const progressBar = document.createElement('div');
-        progressBar.className = 'progress-bar';
-        loadingToast.appendChild(progressBar);
-        setTimeout(() => {
-            progressBar.style.width = '0%';
-        }, 100);
-        // Xóa toast sau 3 giây
-        setTimeout(() => removeToast(loadingToast), 3000);
-    }
-}
-
-/**
- * Lấy ID của story hiện tại
- * @returns {string} - ID của story
- */
-function getStoryId() {
-    const htmlStory = document.getElementsByClassName(FB_CLASSES.htmlStory);
-    return htmlStory[htmlStory.length - 1].getAttribute('data-id');
-}
-
-/**
- * Lấy mã xác thực fb_dtsg từ HTML
- * @returns {string} - Mã fb_dtsg nếu tìm thấy, ngược lại là chuỗi rỗng
- */
-function getFbdtsg() {
-    const regex = /"DTSGInitialData",\[],{"token":"(.+?)"/gm;
-    const resp = regex.exec(document.documentElement.innerHTML);
-    return resp ? resp[1] : '';
-}
-
-function getLsd() {
-    const html = document.documentElement.innerHTML;
-    let match = /name=\"lsd\" value=\"([^\"]+)\"/m.exec(html);
-    if (match) return match[1];
-    match = /\["LSD",\[],\{"token":"(.+?)"\}\]/m.exec(html);
-    return match ? match[1] : '';
-}
-
-function getXFbLsd() {
-    const html = document.documentElement.innerHTML;
-    let match = /"token"\s*:\s*"([A-Za-z0-9\-_]+)"\s*,\s*"name"\s*:\s*"x-fb-lsd"/m.exec(html);
-    if (match) return match[1];
-    match = /\["X_FB_LSD",\[],\{"token":"(.+?)"\}\]/m.exec(html);
-    return match ? match[1] : '';
-}
-
-function getAsbdId() {
-    const html = document.documentElement.innerHTML;
-    const match = /"ASBD_ID"\s*:\s*"?(\d+)"?/m.exec(html);
-    return match ? match[1] : '';
-}
-
-function getJazoest(fb_dtsg) {
-    if (!fb_dtsg) return '';
-    let sum = 0;
-    for (let i = 0; i < fb_dtsg.length; i++) sum += fb_dtsg.charCodeAt(i);
-    return '2' + sum;
-}
-
-function getSpinR() {
-    const html = document.documentElement.innerHTML;
-    let match = /"__spin_r":(\d+)/m.exec(html);
-    if (match) return match[1];
-    match = /__spin_r\s*\n\s*(\d+)/m.exec(html);
-    return match ? match[1] : '';
-}
-
-function getSpinB() {
-    const html = document.documentElement.innerHTML;
-    let match = /"__spin_b":"([^"]+)"/m.exec(html);
-    if (match) return match[1];
-    match = /__spin_b\s*\n\s*([A-Za-z0-9_\-]+)/m.exec(html);
-    return match ? match[1] : '';
-}
-
-function getSpinT() {
-    const html = document.documentElement.innerHTML;
-    let match = /"__spin_t":(\d+)/m.exec(html);
-    if (match) return match[1];
-    match = /__spin_t\s*\n\s*(\d+)/m.exec(html);
-    return match ? match[1] : '';
-}
-
-/**
- * Lấy ID người dùng từ cookie
- * @returns {string} - ID người dùng nếu tìm thấy, ngược lại là chuỗi rỗng
- */
-function getUserId() {
-    const regex = /c_user=(\d+);/gm;
-    const resp = regex.exec(document.cookie);
-    return resp ? resp[1] : '';
-}
-
-let lastReactStoryAt = 0;
-
-/**
- * Gửi phản hồi (reaction) lên story
- * @param {string} user_id - ID người dùng
- * @param {string} fb_dtsg - Mã xác thực
- * @param {string} story_id - ID story
- * @param {string} message - Loại phản ứng (emoji) người dùng chọn
- * @returns {Promise} - Promise trả về kết quả phản hồi
- */
-function reactStory(user_id, fb_dtsg, story_id, message) {
-    return new Promise(async (resolve, reject) => {
-        const now = Date.now();
-        if (now - lastReactStoryAt < 250) {
-            reject(new Error('RATE_LIMITED_CLIENT'));
-            return;
-        }
-        lastReactStoryAt = now;
-        const loadingToast = showToast('Sending request...', 'loading');
-        const lsd = getLsd();
-        const x_fb_lsd = getXFbLsd();
-        const asbd_id = getAsbdId();
-        const jazoest = getJazoest(fb_dtsg);
-        const spin_r = getSpinR();
-        const spin_b = getSpinB();
-        const spin_t = getSpinT();
-        // Dữ liệu gửi đi cho mutation GraphQL
-        const variables = {
-            input: {
-                attribution_id_v2: `StoriesCometSuspenseRoot.react,comet.stories.viewer,via_extension,${Date.now()},,,,,`,
-                lightweight_reaction_actions: {
-                    offsets: [0],  // Đặt offset cho phản ứng
-                    reaction: message,  // Loại phản ứng (emoji)
-                },
-                message: message,  // Tin nhắn phản hồi
-                story_id: story_id,  // ID story
-                story_reply_type: 'LIGHT_WEIGHT',
-                actor_id: user_id,  // ID người dùng
-                client_mutation_id: String(Math.floor(Math.random() * 1000000)),
-            },
-        };
-        console.log(user_id, fb_dtsg)
-        // Tạo body cho request
-        const body = new URLSearchParams();
-        body.append('av', user_id);  // ID người dùng
-        body.append('__aaid', 0);
-        body.append('__user', user_id);  // User ID cho xác thực
-        body.append('__a', 1);  // Thông số yêu cầu
-        body.append('__req', '10');
-        body.append('__comet_req', '15');
-        body.append('fb_dtsg', fb_dtsg);  // Mã fb_dtsg
-        if (jazoest) body.append('jazoest', jazoest);
-        if (lsd) body.append('lsd', lsd);
-        if (spin_r) body.append('__spin_r', spin_r);
-        if (spin_b) body.append('__spin_b', spin_b);
-        if (spin_t) body.append('__spin_t', spin_t);
-        body.append('fb_api_caller_class', 'RelayModern');
-        body.append('fb_api_req_friendly_name', 'useStoriesSendReplyMutation');
-        body.append('variables', JSON.stringify(variables));  // Dữ liệu gửi đi
-        body.append('server_timestamps', true);
-        body.append('doc_id', '9697491553691692');
-
-        try {
-            // Gửi yêu cầu POST tới Facebook API
-            const response = await fetch('https://www.facebook.com/api/graphql/', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                    'Accept': '*/*',
-                    ...(asbd_id ? { 'x-asbd-id': asbd_id } : {}),
-                    ...(x_fb_lsd ? { 'x-fb-lsd': x_fb_lsd } : {}),
-                    'x-fb-friendly-name': 'useStoriesSendReplyMutation',
-                },
-                credentials: 'include',
-                body,
-            });
-
-            if (response.status === 429) {
-                updateToast(loadingToast.dataset.loadingId, 'Facebook is rate limiting (429). Wait 1-2 minutes then try again.', 'error');
-                return reject({ status: 429 });
-            }
-            const res = await response.json();
-            // Nếu có lỗi, reject Promise
-            if (res.errors) {
-                return reject(res);
-            }
-            // Hiển thị thông báo khi phản hồi thành công
-            updateToast(loadingToast.dataset.loadingId, `You reacted with an emoji ${message}`, 'success');
-            resolve(res);
-        } catch (error) {
-            // Nếu có lỗi trong quá trình gửi yêu cầu, reject Promise
-            updateToast(loadingToast.dataset.loadingId, 'Request failed!', 'error');
-            reject(error);
-        }
-    });
-}
+})();

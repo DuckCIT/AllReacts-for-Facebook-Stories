@@ -1,198 +1,33 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-
 <head>
-  <meta charset="UTF-8">
-  
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
-  <style>
-    :root {
-      --bg-color: #0d1117;
-      --text-color: #c9d1d9;
-      --border-color: #30363d;
-      --hover-bg: #161b22;
-      --primary-color: #4a9dfc;
-      --shadow-color: rgba(0, 0, 0, 0.5);
-    }
-
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
-    }
-
-    body {
-      background: var(--bg-color);
-      color: var(--text-color);
-      font-family: Arial, sans-serif;
-    }
-
-    .popup-container {
-      user-select: none;
-      min-width: 280px;
-      max-width: 500px;
-      width: auto;
-      border-radius: 10px;
-      padding: 15px;
-      text-align: center;
-      transition: all 0.3s ease;
-    }
-
-    .title-popup {
-      font-size: 14px;
-      display: flex;
-      font-weight: bold;
-      align-items: center;
-      margin: -5px 5px -5px;
-      justify-content: space-between;
-    }
-
-    .sub-title-popup {
-      font-size: 11px;
-      color: #8b949e;
-      margin-bottom: 10px;
-    }
-
-    .close-btn {
-      font-size: 18px;
-      cursor: pointer;
-      color: var(--text-color);
-      transition: color 0.3s ease;
-    }
-
-    .close-btn:hover {
-      color: var(--primary-color);
-    }
-
-    label {
-      display: flex;
-      font-size: 0.85rem;
-      margin: 8px 0;
-      align-items: center;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-
-    input[type="checkbox"] {
-      appearance: none;
-      width: 18px;
-      height: 18px;
-      margin-right: 10px;
-      border-radius: 5px;
-      border: 1px solid var(--border-color);
-      background: var(--hover-bg);
-      position: relative;
-      cursor: pointer;
-      transition: background 0.1s, border 0.1s;
-    }
-
-    input[type="checkbox"]:hover {
-      background: #22262b;
-    }
-
-    input[type="checkbox"]:checked {
-      background: var(--primary-color);
-      border-color: var(--primary-color);
-    }
-
-    input[type="checkbox"]::before {
-      content: '\2714';
-      font-size: 14px;
-      color: transparent;
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      transition: color 0.1s;
-    }
-
-    input[type="checkbox"]:checked::before {
-      color: #fff;
-    }
-
-    input[type="checkbox"]:checked:hover {
-      background: #62b6ff;
-    }
-
-    hr {
-      border: none;
-      border-top: 1px solid var(--border-color);
-      margin: 15px -100%;
-    }
-    .footer {
-      display: flex;
-      margin-top: -5px;
-      justify-content: space-around;
-      border-top: 1px solid var(--border-color);
-      background: #0d1117;
-    }
-
-    .footer button {
-      background: none;
-      border: none;
-      color: #8793a3;
-      font-size: 16px;
-      cursor: pointer;
-      padding: 10px;
-      width: 100%;
-    }
-
-    .footer button:hover {
-      background: var(--border-color);
-      color: white;
-    }
-
-    .creator-credit {
-      font-size: 11px;
-      color: #6e7681;
-      text-align: center;
-      padding: 8px 0;
-      background: linear-gradient(180deg, transparent, rgba(13, 17, 23, 0.8));
-      border-top: 1px solid var(--border-color);
-    }
-
-    .creator-credit a {
-      color: #58a6ff;
-      text-decoration: none;
-      transition: color 0.2s;
-    }
-
-    .creator-credit a:hover {
-      color: #79c0ff;
-      text-decoration: underline;
-    }
-
-    @keyframes pulse {
-      0% { color: #82bcff }
-      50% { color: #0077ff }
-      100% { color: #82bcff }
-    }
-  </style>
+  <meta charset="utf-8">
+  <title>AllReacts</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="popup.js"></script>
 </head>
-
 <body>
-  <div class="popup-container" id="popup">
-    <div class="title-popup">
-      <span>AllReacts Other Features</span>
-      <span class="close-btn" id="closePopup">&times;</span>
-    </div>
-    <hr>
-    <label>
-      <input type="checkbox" id="toggle-switch">
-      <span>Hide the seen status on Facebook Stories</span>
-    </label>
-    <p class="sub-title-popup">Refresh the page (F5) to activate the feature</p>
-  </div>
-  <div class="footer">
-    <button title="Github"><i class="fa-brands fa-github"></i></button>
-    <button title="Source"><i class="fa-solid fa-code"></i></button>
-    <button title="Facebook"><i class="fa-brands fa-facebook"></i></button>
-    <button title="Update" id="update-button"><i class="fas fa-arrow-alt-circle-down"></i></button>
-  </div>
-  <div class="creator-credit">
-    Made with ❤️ by Nguyễn Trọng Đức • <a href="https://buymeacoffee.com/duckcitvn" title="Buy me a coffe" target="_blank">Support this project</a>
-  </div>
+  <header>
+    <img src="../icons/icon48.png" width="42" height="42" alt="">
+    <div><h1>AllReacts <span id="version"></span></h1>Facebook Stories</div>
+    <button class="close-btn" aria-label="Close"><svg class="lucide lucide-x" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" > <path d="M18 6 6 18" /> <path d="m6 6 12 12" /> </svg></button>
+  </header>
+  <label>
+    <svg class="lucide lucide-eye-off" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" > <path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.8 10.8 0 0 1-1.444 2.49" /> <path d="M14.084 14.158a3 3 0 0 1-4.242-4.242" /> <path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143" /> <path d="m2 2 20 20" /> </svg>
+    <span><strong>Hide seen status</strong><small>Refresh Facebook to apply</small></span>
+    <input type="checkbox" role="switch" id="toggle-switch" disabled>
+  </label>
+  <section id="release" hidden>
+    <strong id="status" role="status"></strong>
+    <a id="download" target="_blank" hidden>Get ZIP and instructions ↗</a>
+    <button id="retry">Check again</button>
+  </section>
+  <nav>
+    <a href="https://github.com/DuckCIT" target="_blank"><svg viewBox="0 0 512 512" fill="currentColor"><path d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5l0 52C323 491.5 335.5 500 350.5 494 441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5l0-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21z"/></svg>GitHub</a>
+    <a href="https://github.com/DuckCIT/AllReacts-for-Facebook-Stories" target="_blank"><svg class="lucide lucide-code-xml" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" > <path d="m18 16 4-4-4-4" /> <path d="m6 8-4 4 4 4" /> <path d="m14.5 4-5 16" /> </svg>Source</a>
+    <a href="https://facebook.com/tducxD" target="_blank"><svg viewBox="0 0 512 512" fill="currentColor"><path d="M512 256C512 114.6 397.4 0 256 0S0 114.6 0 256C0 376 82.7 476.8 194.2 504.5l0-170.3-52.8 0 0-78.2 52.8 0 0-33.7c0-87.1 39.4-127.5 125-127.5 16.2 0 44.2 3.2 55.7 6.4l0 70.8c-6-.6-16.5-1-29.6-1-42 0-58.2 15.9-58.2 57.2l0 27.8 83.6 0-14.4 78.2-69.3 0 0 175.9C413.8 494.8 512 386.9 512 256z"/></svg>Facebook</a>
+    <button id="update-button" aria-expanded="false" aria-controls="release"><svg class="lucide lucide-circle-arrow-down" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" > <circle cx="12" cy="12" r="10" /> <path d="M12 8v8" /> <path d="m8 12 4 4 4-4" /> </svg>Updates</button>
+  </nav>
+  <footer>By Nguyễn Trọng Đức <a href="https://buymeacoffee.com/duckcitvn" target="_blank"><svg class="lucide lucide-heart" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" > <path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5" /> </svg> Support this project</a></footer>
 </body>
-<script src="popup.js"></script>
-
 </html>
